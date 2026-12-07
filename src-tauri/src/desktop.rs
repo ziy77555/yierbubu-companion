@@ -62,7 +62,7 @@ impl Default for Preferences {
 // 避免改动原来的 Preferences 复制语义。
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
-struct Extras {
+pub(crate) struct Extras {
     nickname: String,
     chat_name: String,
     sedentary_minutes: u16,
