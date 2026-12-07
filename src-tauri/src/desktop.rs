@@ -629,6 +629,17 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     crate::dock_menu::install(app.handle());
     window.show()?;
+    // 某些机器上，创建时隐藏（visible=false）再 show() 不会真正置为可见：
+    // 窗口的 WS_VISIBLE 位没置上，表现为进程在、桌宠不出现。
+    // 这里检查真实可见性，用 Win32 兜底强制显示。
+    #[cfg(windows)]
+    if !window.is_visible().unwrap_or(false) {
+        if let Ok(hwnd) = window.hwnd() {
+            use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOW};
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+            eprintln!("pet window was not visible after show(), forced ShowWindow");
+        }
+    }
     #[cfg(windows)]
     match crate::pet_input::PetInput::start(app.handle().clone()) {
         Ok(input) => {
