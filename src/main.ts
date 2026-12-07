@@ -260,8 +260,10 @@ async function startBearScene(
 
   if (tauri) {
     const { core } = tauri;
-    try {
-      const settings = await core.invoke<PetSettings>('get_pet_settings');
+    // 不要在这里 await：实测部分 Windows 环境下 tauri invoke 通道会挂起，
+    // 若在启动链路上 await，后续事件绑定、首帧 render、动画循环全部不执行，
+    // 桌宠窗口虽显示但 canvas 永远是空白。改为异步应用设置，先让熊猫显示。
+    const applySettings = (settings: PetSettings) => {
       inputEnabled = settings.inputEnabled;
       character = settings.preferences.character;
       projectionEnabled = settings.preferences.keyProjection;
@@ -270,9 +272,12 @@ async function startBearScene(
       extras = settings.extras ?? defaultExtras;
       setStatsEnabled(extras.statsEnabled);
       reminders.update(extras);
-    } catch (error) {
-      console.error('读取桌宠设置失败', error);
-    }
+    };
+    void core.invoke<PetSettings>('get_pet_settings')
+      .then(applySettings)
+      .catch((error: unknown) => {
+        console.error('读取桌宠设置失败', error);
+      });
     canvas.tabIndex = 0;
     canvas.title = '按住头顶揉一揉，按住左脸颊捏一捏，拖动身体或键盘移动桌宠，右键打开桌宠菜单';
     canvas.addEventListener('contextmenu', (event) => {
