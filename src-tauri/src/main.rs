@@ -12,6 +12,14 @@ mod game_mode;
 mod pet_input;
 
 fn main() {
+    // WebView2 默认背景是白色，会盖住透明窗口。
+    // 唯一可靠的方式：在创建 CoreWebView2 之前（即 Builder::build 之前）设置
+    // 环境变量 WEBVIEW2_DEFAULT_BACKGROUND_COLOR = "00FFFFFF"（全透明）。
+    // 实测 builder.background_color / set_background_color 都无效——
+    // 因为时机太晚或 Windows 忽略 alpha=0，webview 仍用白色。
+    #[cfg(windows)]
+    std::env::set_var("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", "00FFFFFF");
+
     #[cfg(windows)]
     if let Err(error) = game_mode::prepare_startup() {
         eprintln!("failed to start Windows game mode: {error}");
