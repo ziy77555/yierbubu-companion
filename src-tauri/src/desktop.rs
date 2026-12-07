@@ -588,6 +588,12 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // 这是透明桌宠能在 Windows 上真正透明的必要条件（背景色 alpha 会被忽略）。
     #[cfg(windows)]
     let builder = builder.no_redirection_bitmap(true);
+    // background_color 必须在 build() 前通过 builder 设置，才会传到 WebView2 controller
+    // 初始化时的 DefaultBackgroundColor（全透明）。之前 build() 后调 set_background_color
+    // 时机太晚、controller 已用默认白创建，反而全白。tauri.conf 的 backgroundColor
+    // 经 from_config 应用，但这里显式再设一遍确保全透明。
+    #[cfg(windows)]
+    let builder = builder.background_color(tauri::webview::Color(0, 0, 0, 0));
     #[cfg(target_os = "macos")]
     let builder = builder.visible_on_all_workspaces(true);
     #[cfg(windows)]
@@ -1010,6 +1016,8 @@ fn ensure_pet_menu(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     // 同 main 窗口：Windows 上必须去掉 WebView2 的白色重定向位图，否则白底盖住内容。
     #[cfg(windows)]
     let builder = builder.no_redirection_bitmap(true);
+    #[cfg(windows)]
+    let builder = builder.background_color(tauri::webview::Color(0, 0, 0, 0));
     #[cfg(target_os = "macos")]
     let builder = builder.visible_on_all_workspaces(true);
     // 懒创建：open_pet_menu 在右键事件里触发，此时事件循环已启动，
