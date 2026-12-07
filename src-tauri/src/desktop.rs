@@ -565,7 +565,11 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         extras.chat_port,
         extras.chat_name.clone(),
     ));
+    // A/B test: 暂禁 lan_chat，验证是否为主线程 hung 元凶
+    #[cfg(any())]
     crate::lan_chat::start(app.handle().clone());
+    #[cfg(windows)]
+    debug_log("setup: lan_chat SKIPPED (A/B)");
 
     let size = app.state::<Desktop>().size(initial.scale);
     config.width = size.width;
@@ -678,17 +682,23 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(windows)]
     debug_log("setup: before PetInput::start");
-    #[cfg(windows)]
-    match crate::pet_input::PetInput::start(app.handle().clone()) {
-        Ok(input) => {
-            debug_log("setup: PetInput started");
-            app.manage(input);
-        }
-        Err(error) => {
-            debug_log(&format!("setup: PetInput start FAILED: {error}"));
-            eprintln!("failed to start Windows background input: {error}");
+    // A/B test: 暂禁 PetInput，验证是否为主线程 hung 元凶
+    #[cfg(any())]
+    {
+        #[cfg(windows)]
+        match crate::pet_input::PetInput::start(app.handle().clone()) {
+            Ok(input) => {
+                debug_log("setup: PetInput started");
+                app.manage(input);
+            }
+            Err(error) => {
+                debug_log(&format!("setup: PetInput start FAILED: {error}"));
+                eprintln!("failed to start Windows background input: {error}");
+            }
         }
     }
+    #[cfg(windows)]
+    debug_log("setup: PetInput SKIPPED (A/B)");
     #[cfg(target_os = "macos")]
     macos::sync(app.handle(), macos_input_paused);
     if let Ok(position) = window.outer_position() {
