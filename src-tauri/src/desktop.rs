@@ -593,6 +593,13 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // 桌宠窗口 show() 后 WS_VISIBLE 位始终不置上（owned 窗口的显示受隐藏 owner 影响），
     // 导致桌宠完全不出现。先验证不设 owner 时窗口能否正常显示。
     let window = builder.build()?;
+    // WebView2 在 Windows 上默认有不透明白色背景，会盖住桌宠透明窗口，
+    // 表现为「背景没透明、是个白方块」。这里显式把 webview 背景色设为全透明
+    // （RGBA 0,0,0,0；Windows 只支持全透明/全不透明，中间 alpha 会被钳成 255）。
+    #[cfg(windows)]
+    if let Err(error) = window.set_background_color(Some(tauri::webview::Color(0, 0, 0, 0))) {
+        eprintln!("failed to set transparent pet background: {error}");
+    }
     #[cfg(windows)]
     debug_log("setup: window built");
     #[cfg(windows)]
@@ -1000,7 +1007,12 @@ fn ensure_pet_menu(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     // 刻意不设 owner，避免隐藏 owner 影响菜单窗口显示。
     #[cfg(windows)]
     debug_log("open_pet_menu: lazy-build pet-menu");
-    builder.build()
+    let menu = builder.build()?;
+    #[cfg(windows)]
+    if let Err(error) = menu.set_background_color(Some(tauri::webview::Color(0, 0, 0, 0))) {
+        eprintln!("failed to set transparent pet-menu background: {error}");
+    }
+    Ok(menu)
 }
 
 #[cfg(any(windows, target_os = "macos"))]
