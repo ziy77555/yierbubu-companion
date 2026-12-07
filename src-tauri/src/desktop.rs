@@ -584,6 +584,13 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         (builder.owner_raw(tray_owner(&tray)?), tray)
     };
     let window = builder.build()?;
+    // WebView2 在 Windows 上默认有不透明白色背景，会盖住桌宠透明窗口，
+    // 表现为「背景没透明、是个白方块」。这里显式把 webview 背景色设为全透明
+    // （RGBA 0,0,0,0；Windows 只支持全透明/全不透明，中间 alpha 会被钳成 255）。
+    #[cfg(windows)]
+    if let Err(error) = window.set_background_color(Some(tauri::webview::Color(0, 0, 0, 0))) {
+        eprintln!("failed to set transparent pet background: {error}");
+    }
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
         use windows::Win32::Graphics::Dwm::{
@@ -630,7 +637,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         let builder = builder.owner(&window)?;
         #[cfg(target_os = "macos")]
         let builder = builder.visible_on_all_workspaces(true);
-        builder.build()?;
+        let menu = builder.build()?;
+        #[cfg(windows)]
+        let _ = menu.set_background_color(Some(tauri::webview::Color(0, 0, 0, 0)));
     }
     #[cfg(target_os = "macos")]
     if macos_over_fullscreen {
