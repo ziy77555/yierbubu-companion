@@ -562,7 +562,17 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     config.height = size.height;
     config.always_on_top = initial.always_on_top;
     config.visible = false;
-    let builder = WebviewWindowBuilder::from_config(app, &config)?;
+    eprintln!(
+        "[CFG] transparent={} decorations={} shadow={} always_on_top={} size={}x{} visible={}",
+        config.transparent, config.decorations, config.shadow, config.always_on_top,
+        config.width, config.height, config.visible
+    );
+    let builder = WebviewWindowBuilder::from_config(app, &config)?
+        // 显式再设一遍：实测部分环境下 from_config 带的 decorations/transparent 未生效，
+        // 结果是一个带标题栏的白色方窗，而不是无边框透明桌宠。
+        .decorations(config.decorations)
+        .transparent(config.transparent)
+        .shadow(config.shadow);
     #[cfg(target_os = "macos")]
     let builder = builder.visible_on_all_workspaces(true);
     #[cfg(windows)]
