@@ -629,27 +629,11 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(tray) = app.tray_by_id("pet-tray") {
         setup_tray(app, &tray)?;
     }
-    #[cfg(any(windows, target_os = "macos"))]
-    {
-        let config = app
-            .config()
-            .app
-            .windows
-            .iter()
-            .find(|w| w.label == "pet-menu")
-            .expect("pet menu config");
-        let builder = WebviewWindowBuilder::from_config(app, config)?;
-        #[cfg(windows)]
-        debug_log("setup: pet-menu builder from config ok");
-        // 刻意不设 owner：pet-menu 的 owner() 会跨线程等待主窗口，setup 阶段
-        // 主线程阻塞导致死锁（表现为 setup 卡在 pet-menu、window.show() 不执行）。
-        // pet-menu 已配置 skipTaskbar，无需 owner 隐藏任务栏。
-        #[cfg(target_os = "macos")]
-        let builder = builder.visible_on_all_workspaces(true);
-        builder.build()?;
-    }
+    // pet-menu 窗口不在 setup 里创建：实测 setup 阶段创建第二个 WebView2 窗口
+    // 会死锁（主线程阻塞、消息泵未运行，第二个 WebView2 控制器创建等不到消息），
+    // 导致 setup 卡住、window.show() 永远不执行。改为右键菜单时懒创建。
     #[cfg(windows)]
-    debug_log("setup: after pet-menu build");
+    debug_log("setup: skip pet-menu build (lazy)");
     #[cfg(target_os = "macos")]
     if macos_over_fullscreen {
         set_over_fullscreen(app.handle(), true)?;
@@ -997,14 +981,35 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
 }
 
 #[cfg(any(windows, target_os = "macos"))]
+fn ensure_pet_menu(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    if let Some(menu) = app.get_webview_window("pet-menu") {
+        return Ok(menu);
+    }
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "pet-menu")
+        .expect("pet menu config");
+    let builder = WebviewWindowBuilder::from_config(app, config)?;
+    #[cfg(target_os = "macos")]
+    let builder = builder.visible_on_all_workspaces(true);
+    // 懒创建：open_pet_menu 在右键事件里触发，此时事件循环已启动，
+    // 创建第二个 WebView2 窗口不会再像 setup 阶段那样死锁。
+    // 刻意不设 owner，避免隐藏 owner 影响菜单窗口显示。
+    #[cfg(windows)]
+    debug_log("open_pet_menu: lazy-build pet-menu");
+    builder.build()
+}
+
+#[cfg(any(windows, target_os = "macos"))]
 #[tauri::command]
 pub fn open_pet_menu(window: WebviewWindow, x: f64, y: f64) -> Result<(), String> {
     if window.label() != "main" {
         return Err("请从桌宠打开菜单".into());
     }
-    let menu = window
-        .get_webview_window("pet-menu")
-        .ok_or("找不到桌宠菜单")?;
+    let menu = ensure_pet_menu(window.app_handle()).map_err(|e| e.to_string())?;
     let place = || -> tauri::Result<()> {
         use tauri::LogicalPosition;
         let scale = window.scale_factor()?;
