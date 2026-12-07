@@ -12,6 +12,16 @@ use tauri::{
     App, AppHandle, Emitter, LogicalSize, Manager, Monitor, PhysicalPosition, State, WebviewWindow,
     WebviewWindowBuilder,
 };
+
+#[cfg(windows)]
+fn debug_log(msg: &str) {
+    use std::io::Write;
+    let dir = std::env::var("LOCALAPPDATA").unwrap_or_default();
+    let path = format!("{dir}\\YIERBUBU\\debug.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{msg}");
+    }
+}
 #[cfg(any(windows, target_os = "macos"))]
 use tauri::{
     menu::{MenuBuilder, MenuItem},
@@ -584,6 +594,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // 导致桌宠完全不出现。先验证不设 owner 时窗口能否正常显示。
     let window = builder.build()?;
     #[cfg(windows)]
+    debug_log("setup: window built");
+    #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
         use windows::Win32::Graphics::Dwm::{
             DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
@@ -611,6 +623,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(windows)]
     setup_tray(app, &tray)?;
+    #[cfg(windows)]
+    debug_log("setup: after setup_tray");
     #[cfg(target_os = "macos")]
     if let Some(tray) = app.tray_by_id("pet-tray") {
         setup_tray(app, &tray)?;
@@ -631,6 +645,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         let builder = builder.visible_on_all_workspaces(true);
         builder.build()?;
     }
+    #[cfg(windows)]
+    debug_log("setup: after pet-menu build");
     #[cfg(target_os = "macos")]
     if macos_over_fullscreen {
         set_over_fullscreen(app.handle(), true)?;
@@ -638,15 +654,27 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     crate::dock_menu::install(app.handle());
     window.show()?;
+    #[cfg(windows)]
+    debug_log("setup: after window.show()");
     // 某些机器上，创建时隐藏（visible=false）再 show() 不会真正置为可见：
     // 窗口的 WS_VISIBLE 位没置上，表现为进程在、桌宠不出现。
-    // 这里检查真实可见性，用 Win32 兜底强制显示。
+    // Tauri 的 is_visible() 可能返回缓存的可见标志（show 后恒 true），
+    // 改用 Win32 IsWindowVisible 读取真实 WS_VISIBLE 位，必要时强制显示。
     #[cfg(windows)]
-    if !window.is_visible().unwrap_or(false) {
-        if let Ok(hwnd) = window.hwnd() {
-            use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOW};
-            let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
-            eprintln!("pet window was not visible after show(), forced ShowWindow");
+    if let Ok(hwnd) = window.hwnd() {
+        use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, ShowWindow, SW_SHOW};
+        let real_visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
+        debug_log(&format!(
+            "setup: hwnd={hwnd:?} real_visible={real_visible} tauri_is_visible={:?}",
+            window.is_visible()
+        ));
+        if !real_visible {
+            let ret = unsafe { ShowWindow(hwnd, SW_SHOW) };
+            let after = unsafe { IsWindowVisible(hwnd) }.as_bool();
+            debug_log(&format!(
+                "setup: forced ShowWindow(SW_SHOW) ret={ret:?} after_visible={after}"
+            ));
+            eprintln!("pet window was not visible after show(), forced Win32 show");
         }
     }
     #[cfg(windows)]
