@@ -694,6 +694,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     if let Ok(position) = window.outer_position() {
         remember_position(app.handle(), position);
     }
+    #[cfg(windows)]
+    debug_log("setup: about to return Ok(())");
     Ok(())
 }
 
