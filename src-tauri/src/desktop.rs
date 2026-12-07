@@ -576,21 +576,13 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     let builder = builder.visible_on_all_workspaces(true);
     #[cfg(windows)]
-    let (builder, tray) = {
-        let tray = app
-            .tray_by_id("pet-tray")
-            .expect("Windows tray is configured");
-        // The tray owns the pet window, including while it has keyboard focus.
-        (builder.owner_raw(tray_owner(&tray)?), tray)
-    };
+    let tray = app
+        .tray_by_id("pet-tray")
+        .expect("Windows tray is configured");
+    // 注意：这里刻意不调用 owner_raw。实测把隐藏的托盘消息窗口设为 owner 后，
+    // 桌宠窗口 show() 后 WS_VISIBLE 位始终不置上（owned 窗口的显示受隐藏 owner 影响），
+    // 导致桌宠完全不出现。先验证不设 owner 时窗口能否正常显示。
     let window = builder.build()?;
-    // WebView2 在 Windows 上默认有不透明白色背景，会盖住桌宠透明窗口，
-    // 表现为「背景没透明、是个白方块」。这里显式把 webview 背景色设为全透明
-    // （RGBA 0,0,0,0；Windows 只支持全透明/全不透明，中间 alpha 会被钳成 255）。
-    #[cfg(windows)]
-    if let Err(error) = window.set_background_color(Some(tauri::webview::Color(0, 0, 0, 0))) {
-        eprintln!("failed to set transparent pet background: {error}");
-    }
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
         use windows::Win32::Graphics::Dwm::{
@@ -637,9 +629,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         let builder = builder.owner(&window)?;
         #[cfg(target_os = "macos")]
         let builder = builder.visible_on_all_workspaces(true);
-        let menu = builder.build()?;
-        #[cfg(windows)]
-        let _ = menu.set_background_color(Some(tauri::webview::Color(0, 0, 0, 0)));
+        builder.build()?;
     }
     #[cfg(target_os = "macos")]
     if macos_over_fullscreen {
