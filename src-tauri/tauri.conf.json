@@ -13,10 +13,10 @@
     "withGlobalTauri": true,
     "windows": [{
       "label": "main",
-      "create": false,
       "title": "YIERBUBU",
       "width": 336,
       "height": 280,
+      "visible": false,
       "resizable": false,
       "transparent": true,
       "backgroundColor": "#00000000",

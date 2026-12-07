@@ -529,7 +529,7 @@ pub fn set_settings_focus(app: &AppHandle, focused: bool) {
 }
 
 pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
-    let mut config = app
+    let config = app
         .config()
         .app
         .windows
@@ -565,39 +565,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         extras.chat_port,
         extras.chat_name.clone(),
     ));
-    // A/B test: 暂禁 lan_chat，验证是否为主线程 hung 元凶
-    #[cfg(any())]
     crate::lan_chat::start(app.handle().clone());
-    #[cfg(windows)]
-    debug_log("setup: lan_chat SKIPPED (A/B)");
 
     let size = app.state::<Desktop>().size(initial.scale);
-    config.width = size.width;
-    config.height = size.height;
-    config.always_on_top = initial.always_on_top;
-    config.visible = false;
-    eprintln!(
-        "[CFG] transparent={} decorations={} shadow={} always_on_top={} size={}x{} visible={}",
-        config.transparent, config.decorations, config.shadow, config.always_on_top,
-        config.width, config.height, config.visible
-    );
-    let builder = WebviewWindowBuilder::from_config(app, &config)?
-        // 显式再设一遍：实测部分环境下 from_config 带的 decorations/transparent 未生效，
-        // 结果是一个带标题栏的白色方窗，而不是无边框透明桌宠。
-        .decorations(config.decorations)
-        .transparent(config.transparent)
-        .shadow(config.shadow);
-    // 透明窗口：只靠 transparent(true) + tauri.conf 的 backgroundColor "#00000000"。
-    // 实测 Windows 上：
-    // - no_redirection_bitmap(true) 反而破坏透明（窗口变白，v0.2.8-10 验证）
-    // - builder.background_color(Color(0,0,0,0)) 同样无效（Windows 忽略 alpha=0）
-    // - build() 后调 set_background_color 也无效（WebView2 已用默认白创建 controller）
-    // 正确做法：transparent(true) 就够了（tao 内部调用 DWM 实现 DWM 合成透明），
-    // 配合 backgroundColor 全零 config 让 WebView2 不填充背景色。
-    // 关键：背景透明由 tao 处理，内容透明（CSS）由 style.css 的
-    // `:root.desktop-pet, #bear-scene { background: transparent; }` 处理。
-    #[cfg(target_os = "macos")]
-    let builder = builder.visible_on_all_workspaces(true);
     #[cfg(windows)]
     let tray = app
         .tray_by_id("pet-tray")
@@ -605,12 +575,20 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // 注意：这里刻意不调用 owner_raw。实测把隐藏的托盘消息窗口设为 owner 后，
     // 桌宠窗口 show() 后 WS_VISIBLE 位始终不置上（owned 窗口的显示受隐藏 owner 影响），
     // 导致桌宠完全不出现。先验证不设 owner 时窗口能否正常显示。
-    let window = builder.build()?;
-    // 背景透明只靠 tauri.conf.json 的 backgroundColor '#00000000'。
-    // 实测运行时再调 set_background_color(Some(Color(0,0,0,0))) 会被 WebView2
-    // 钳成不透明白(alpha=0→255)，反而盖住透明窗口变白方块，故不在此调用。
+    // 让 Tauri 原生创建主窗口（tauri.conf 的 create 不再是 false），setup 里改为
+    // 获取已创建窗口的引用。实测在 setup 里手动 WebviewWindowBuilder::from_config
+    // .build() 同步创建 WebView2 主窗口，在 Windows 上会死锁：run_event 循环处理完
+    // Ready/Moved/Resized 后卡住，主线程 hung（IsHungAppWindow=True、CPU 不涨）。
+    // 原生创建由 Tauri/tao 用正确的时机处理 WebView2 controller 初始化，规避死锁。
+    let window = app
+        .get_webview_window("main")
+        .expect("main window should be created by tauri from config");
+    // 恢复用户上次保存的 always_on_top（原生创建用的是 config 里的默认值）
+    let _ = window.set_always_on_top(initial.always_on_top);
+    // 应用用户上次保存的缩放尺寸
+    let _ = window.set_size(size);
     #[cfg(windows)]
-    debug_log("setup: window built");
+    debug_log("setup: got native main window");
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
         use windows::Win32::Graphics::Dwm::{
@@ -682,23 +660,17 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(windows)]
     debug_log("setup: before PetInput::start");
-    // A/B test: 暂禁 PetInput，验证是否为主线程 hung 元凶
-    #[cfg(any())]
-    {
-        #[cfg(windows)]
-        match crate::pet_input::PetInput::start(app.handle().clone()) {
-            Ok(input) => {
-                debug_log("setup: PetInput started");
-                app.manage(input);
-            }
-            Err(error) => {
-                debug_log(&format!("setup: PetInput start FAILED: {error}"));
-                eprintln!("failed to start Windows background input: {error}");
-            }
+    #[cfg(windows)]
+    match crate::pet_input::PetInput::start(app.handle().clone()) {
+        Ok(input) => {
+            debug_log("setup: PetInput started");
+            app.manage(input);
+        }
+        Err(error) => {
+            debug_log(&format!("setup: PetInput start FAILED: {error}"));
+            eprintln!("failed to start Windows background input: {error}");
         }
     }
-    #[cfg(windows)]
-    debug_log("setup: PetInput SKIPPED (A/B)");
     #[cfg(target_os = "macos")]
     macos::sync(app.handle(), macos_input_paused);
     if let Ok(position) = window.outer_position() {
