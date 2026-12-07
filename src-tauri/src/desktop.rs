@@ -673,8 +673,17 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(target_os = "macos")]
     macos::sync(app.handle(), macos_input_paused);
+    #[cfg(windows)]
+    debug_log("setup: before outer_position");
     if let Ok(position) = window.outer_position() {
+        #[cfg(windows)]
+        debug_log("setup: outer_position ok, calling remember_position");
         remember_position(app.handle(), position);
+        #[cfg(windows)]
+        debug_log("setup: remember_position done");
+    } else {
+        #[cfg(windows)]
+        debug_log("setup: outer_position FAILED");
     }
     #[cfg(windows)]
     debug_log("setup: about to return Ok(())");
@@ -754,13 +763,23 @@ pub fn remember_position(app: &AppHandle, at: PhysicalPosition<i32>) {
     let Some(desktop) = app.try_state::<Desktop>() else {
         return;
     };
-    let mut file = desktop.file.lock().unwrap();
     let position = Position { x: at.x, y: at.y };
-    if file.saved.position == Some(position) {
-        return;
+    // 缩短锁的临界区：只读/写数据，不在此持锁期间调用会触发异步保存的逻辑，
+    // 避免主线程持有 file 锁时被后台保存任务（或 PetInput worker）反抢锁，
+    // 形成主线程等待锁、锁持有者又等待主线程消息泵的死锁（表现为窗口未响应）。
+    let changed = {
+        let mut file = desktop.file.lock().unwrap();
+        if file.saved.position == Some(position) {
+            false
+        } else {
+            file.saved.position = Some(position);
+            true
+        }
+    };
+    if changed {
+        let mut file = desktop.file.lock().unwrap();
+        schedule_settings_save(app, &mut file);
     }
-    file.saved.position = Some(position);
-    schedule_settings_save(app, &mut file);
 }
 
 fn schedule_settings_save(app: &AppHandle, file: &mut SettingsFile) {
