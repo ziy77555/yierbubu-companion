@@ -640,7 +640,10 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
             .expect("pet menu config");
         let builder = WebviewWindowBuilder::from_config(app, config)?;
         #[cfg(windows)]
-        let builder = builder.owner(&window)?;
+        debug_log("setup: pet-menu builder from config ok");
+        // 刻意不设 owner：pet-menu 的 owner() 会跨线程等待主窗口，setup 阶段
+        // 主线程阻塞导致死锁（表现为 setup 卡在 pet-menu、window.show() 不执行）。
+        // pet-menu 已配置 skipTaskbar，无需 owner 隐藏任务栏。
         #[cfg(target_os = "macos")]
         let builder = builder.visible_on_all_workspaces(true);
         builder.build()?;
