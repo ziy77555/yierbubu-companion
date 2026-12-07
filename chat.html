@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>同事聊天 · 一二和布布</title>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="who">
+          <strong id="chat-name">我</strong>
+          <small id="chat-state">正在连接…</small>
+        </div>
+        <button type="button" id="chat-settings">设置…</button>
+      </header>
+      <section class="peers" aria-label="在线同事">
+        <ul id="peers"></ul>
+      </section>
+      <ol class="log" id="log" aria-live="polite"></ol>
+      <form id="compose">
+        <select id="to" aria-label="发送对象">
+          <option value="">所有人</option>
+        </select>
+        <input id="text" maxlength="500" placeholder="说点什么…" autocomplete="off">
+        <button type="submit">发送</button>
+      </form>
+    </main>
+    <script type="module" src="/src/chat.ts"></script>
+  </body>
+</html>
