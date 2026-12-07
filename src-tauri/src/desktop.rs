@@ -14,7 +14,7 @@ use tauri::{
 };
 
 #[cfg(windows)]
-fn debug_log(msg: &str) {
+pub(crate) fn debug_log(msg: &str) {
     use std::io::Write;
     let dir = std::env::var("LOCALAPPDATA").unwrap_or_default();
     let path = format!("{dir}\\YIERBUBU\\debug.log");
@@ -593,13 +593,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // 桌宠窗口 show() 后 WS_VISIBLE 位始终不置上（owned 窗口的显示受隐藏 owner 影响），
     // 导致桌宠完全不出现。先验证不设 owner 时窗口能否正常显示。
     let window = builder.build()?;
-    // WebView2 在 Windows 上默认有不透明白色背景，会盖住桌宠透明窗口，
-    // 表现为「背景没透明、是个白方块」。这里显式把 webview 背景色设为全透明
-    // （RGBA 0,0,0,0；Windows 只支持全透明/全不透明，中间 alpha 会被钳成 255）。
-    #[cfg(windows)]
-    if let Err(error) = window.set_background_color(Some(tauri::webview::Color(0, 0, 0, 0))) {
-        eprintln!("failed to set transparent pet background: {error}");
-    }
+    // 背景透明只靠 tauri.conf.json 的 backgroundColor '#00000000'。
+    // 实测运行时再调 set_background_color(Some(Color(0,0,0,0))) 会被 WebView2
+    // 钳成不透明白(alpha=0→255)，反而盖住透明窗口变白方块，故不在此调用。
     #[cfg(windows)]
     debug_log("setup: window built");
     #[cfg(windows)]
@@ -672,11 +668,17 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     #[cfg(windows)]
+    debug_log("setup: before PetInput::start");
+    #[cfg(windows)]
     match crate::pet_input::PetInput::start(app.handle().clone()) {
         Ok(input) => {
+            debug_log("setup: PetInput started");
             app.manage(input);
         }
-        Err(error) => eprintln!("failed to start Windows background input: {error}"),
+        Err(error) => {
+            debug_log(&format!("setup: PetInput start FAILED: {error}"));
+            eprintln!("failed to start Windows background input: {error}");
+        }
     }
     #[cfg(target_os = "macos")]
     macos::sync(app.handle(), macos_input_paused);
@@ -1008,10 +1010,6 @@ fn ensure_pet_menu(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     #[cfg(windows)]
     debug_log("open_pet_menu: lazy-build pet-menu");
     let menu = builder.build()?;
-    #[cfg(windows)]
-    if let Err(error) = menu.set_background_color(Some(tauri::webview::Color(0, 0, 0, 0))) {
-        eprintln!("failed to set transparent pet-menu background: {error}");
-    }
     Ok(menu)
 }
 

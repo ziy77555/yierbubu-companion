@@ -61,6 +61,8 @@ impl PetInput {
         let worker = thread::Builder::new()
             .name("pet-input".into())
             .spawn(move || {
+                use crate::desktop::debug_log;
+                debug_log("pet_input: worker spawned");
                 // A message-only window can receive Raw Input without participating in focus or painting.
                 let window = match unsafe {
                     CreateWindowExW(
@@ -80,10 +82,12 @@ impl PetInput {
                 } {
                     Ok(window) => window,
                     Err(error) => {
+                        debug_log(&format!("pet_input: CreateWindowExW failed: {error}"));
                         let _ = ready.send(Err(error));
                         return;
                     }
                 };
+                debug_log("pet_input: window created");
                 let devices = |target, flags| {
                     [HID_USAGE_GENERIC_KEYBOARD, HID_USAGE_GENERIC_MOUSE].map(|usage| {
                         RAWINPUTDEVICE {
