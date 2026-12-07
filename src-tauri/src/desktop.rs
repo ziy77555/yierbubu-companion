@@ -455,7 +455,10 @@ pub async fn open_pet_chat(app: AppHandle) -> Result<(), String> {
 }
 
 fn show_chat(app: &AppHandle) -> tauri::Result<()> {
-    let _opening = app.state::<Desktop>().settings_window.lock().unwrap();
+    // 先把 State 绑到具名变量：锁守卫会活到函数末尾，
+    // 直接链在临时值上会在语句结束时就释放（E0716）。
+    let desktop = app.state::<Desktop>();
+    let _opening = desktop.settings_window.lock().unwrap();
     if let Some(window) = app.get_webview_window("chat") {
         window.unminimize()?;
         window.show()?;
