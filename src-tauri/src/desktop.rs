@@ -583,17 +583,15 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         .decorations(config.decorations)
         .transparent(config.transparent)
         .shadow(config.shadow);
-    // Windows 上 WebView2 默认用不透明白色重定向位图，会盖住透明窗口。
-    // no_redirection_bitmap(true) 设 WS_EX_NOREDIRECTIONBITMAP，去掉白底，
-    // 这是透明桌宠能在 Windows 上真正透明的必要条件（背景色 alpha 会被忽略）。
-    #[cfg(windows)]
-    let builder = builder.no_redirection_bitmap(true);
-    // background_color 必须在 build() 前通过 builder 设置，才会传到 WebView2 controller
-    // 初始化时的 DefaultBackgroundColor（全透明）。之前 build() 后调 set_background_color
-    // 时机太晚、controller 已用默认白创建，反而全白。tauri.conf 的 backgroundColor
-    // 经 from_config 应用，但这里显式再设一遍确保全透明。
-    #[cfg(windows)]
-    let builder = builder.background_color(tauri::webview::Color(0, 0, 0, 0));
+    // 透明窗口：只靠 transparent(true) + tauri.conf 的 backgroundColor "#00000000"。
+    // 实测 Windows 上：
+    // - no_redirection_bitmap(true) 反而破坏透明（窗口变白，v0.2.8-10 验证）
+    // - builder.background_color(Color(0,0,0,0)) 同样无效（Windows 忽略 alpha=0）
+    // - build() 后调 set_background_color 也无效（WebView2 已用默认白创建 controller）
+    // 正确做法：transparent(true) 就够了（tao 内部调用 DWM 实现 DWM 合成透明），
+    // 配合 backgroundColor 全零 config 让 WebView2 不填充背景色。
+    // 关键：背景透明由 tao 处理，内容透明（CSS）由 style.css 的
+    // `:root.desktop-pet, #bear-scene { background: transparent; }` 处理。
     #[cfg(target_os = "macos")]
     let builder = builder.visible_on_all_workspaces(true);
     #[cfg(windows)]
