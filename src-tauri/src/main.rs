@@ -97,6 +97,8 @@ fn main() {
     #[cfg(target_os = "macos")]
     let app = desktop::with_launch_policy(app);
     app.run(|app, event| {
+        #[cfg(windows)]
+        desktop::debug_log(&format!("run_event: {event:?}"));
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Reopen {
             has_visible_windows,
