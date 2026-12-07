@@ -583,6 +583,11 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         .decorations(config.decorations)
         .transparent(config.transparent)
         .shadow(config.shadow);
+    // Windows 上 WebView2 默认用不透明白色重定向位图，会盖住透明窗口。
+    // no_redirection_bitmap(true) 设 WS_EX_NOREDIRECTIONBITMAP，去掉白底，
+    // 这是透明桌宠能在 Windows 上真正透明的必要条件（背景色 alpha 会被忽略）。
+    #[cfg(windows)]
+    let builder = builder.no_redirection_bitmap(true);
     #[cfg(target_os = "macos")]
     let builder = builder.visible_on_all_workspaces(true);
     #[cfg(windows)]
@@ -1002,6 +1007,9 @@ fn ensure_pet_menu(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .find(|w| w.label == "pet-menu")
         .expect("pet menu config");
     let builder = WebviewWindowBuilder::from_config(app, config)?;
+    // 同 main 窗口：Windows 上必须去掉 WebView2 的白色重定向位图，否则白底盖住内容。
+    #[cfg(windows)]
+    let builder = builder.no_redirection_bitmap(true);
     #[cfg(target_os = "macos")]
     let builder = builder.visible_on_all_workspaces(true);
     // 懒创建：open_pet_menu 在右键事件里触发，此时事件循环已启动，
