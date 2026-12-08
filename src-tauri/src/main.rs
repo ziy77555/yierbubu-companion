@@ -45,8 +45,22 @@ fn spawn_watchdog() {
             if current == last_heartbeat_secs {
                 let since = last_heartbeat.elapsed().as_secs();
                 if since >= HEARTBEAT_TIMEOUT_SECS {
+                    // 重启计数上限：防止 WebView2 渲染进程反复起不来导致无限重启循环。
+                    // 用环境变量传递重启次数给新进程，超过上限则放弃重启（记录日志提示）。
+                    const MAX_RESTARTS: u32 = 5;
+                    let restart_count: u32 = std::env::var("YIERBUBU_RESTART_COUNT")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0);
+                    if restart_count >= MAX_RESTARTS {
+                        desktop::debug_log(&format!(
+                            "watchdog: 重启已达 {restart_count} 次上限，放弃自动重启（渲染进程可能被系统安全软件拦截，需手动排查）"
+                        ));
+                        return;
+                    }
                     desktop::debug_log(&format!(
-                        "watchdog: 心跳停止 {since}s（计数={current}），判定渲染进程挂死，重启"
+                        "watchdog: 心跳停止 {since}s（计数={current}），判定渲染进程挂死，重启（第 {} 次）",
+                        restart_count + 1
                     ));
                     // 不能直接 spawn 新进程：单实例插件会让新进程发现旧进程还活着，
                     // 通知旧进程后自杀，随后旧进程也自杀 → 新旧都退出，桌宠永久消失。
@@ -59,7 +73,8 @@ fn spawn_watchdog() {
                         let tmp = std::env::temp_dir();
                         let script_path = tmp.join("yierbubu-watchdog-restart.cmd");
                         let script = format!(
-                            "@echo off\r\nping 127.0.0.1 -n 4 >nul\r\nexplorer.exe \"{exe}\"\r\n"
+                            "@echo off\r\nping 127.0.0.1 -n 4 >nul\r\nset YIERBUBU_RESTART_COUNT={}\r\nexplorer.exe \"{exe}\"\r\n",
+                            restart_count + 1
                         );
                         let write_ok = std::fs::write(&script_path, script).is_ok();
                         desktop::debug_log(&format!(

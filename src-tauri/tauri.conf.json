@@ -24,7 +24,7 @@
       "shadow": false,
       "alwaysOnTop": true,
       "acceptFirstMouse": true,
-      "additionalBrowserArgs": "--single-process --no-sandbox --disable-gpu --disable-features=msAccessibility,msIME,msSmartScreenProtection"
+      "additionalBrowserArgs": ""
     }, {
       "label": "pet-menu",
       "url": "pet-menu.html",
