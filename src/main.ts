@@ -278,6 +278,12 @@ async function startBearScene(
       .catch((error: unknown) => {
         console.error('读取桌宠设置失败', error);
       });
+    // 心跳：每秒向主进程发一次 IPC，主进程看门狗据此判断渲染进程是否存活。
+    // 渲染进程真挂死（WebView2 辅助功能/IME 同步桥接死锁）时心跳停，
+    // 看门狗超时后强制拉起新进程并终止旧进程——比 IsHungAppWindow 可靠。
+    window.setInterval(() => {
+      void core.invoke('heartbeat').catch(() => { /* 主进程可能正在重启，忽略 */ });
+    }, 1000);
     canvas.tabIndex = 0;
     canvas.title = '按住头顶揉一揉，按住左脸颊捏一捏，拖动身体或键盘移动桌宠，右键打开桌宠菜单';
     canvas.addEventListener('contextmenu', (event) => {

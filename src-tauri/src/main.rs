@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::{AppHandle, Manager};
+use tauri::Manager;
 
 mod desktop;
 mod lan_chat;
@@ -12,59 +12,60 @@ mod game_mode;
 mod pet_input;
 
 // 看门狗：主线程在处理 run_event 时若陷入同步 IPC 等待（WebView2 辅助功能/输入法桥接、
-// COM 死锁），消息泵会停转，窗口 IsHungAppWindow=True、用户看到"未响应"。
-// 看门狗在独立线程周期性探测主窗口；一旦确认挂起（连续多次 SendMessageTimeout 超时），
-// 先拉起新进程（避免桌宠消失的时间窗），再强制退出当前挂起进程。
+// COM 死锁），消息泵会停转、窗口"未响应"。但 IsHungAppWindow 只测浏览器进程的消息泵，
+// WebView2 是多进程——渲染进程卡死时浏览器进程 HWND 仍收消息，IsHungAppWindow 恒 False，
+// 所以上一版看门狗永不触发。改为"心跳"方案：前端 JS 每秒发一次心跳 IPC，主进程记录
+// 最后心跳时间；渲染进程真挂死 → 心跳停 → 看门狗检测心跳超时后强制重启。
 #[cfg(windows)]
-fn spawn_watchdog(app: &AppHandle) {
-    let handle = app.clone();
+fn spawn_watchdog() {
     std::thread::spawn(move || {
-        use std::{process::Command, time::Duration};
+        use std::time::{Duration, Instant};
 
-        // 等 setup 完全结束（窗口 show + 首批 run_event）后再开始探测
-        std::thread::sleep(Duration::from_secs(5));
+        // 等 setup 完全结束、前端开始发心跳后再开始探测
+        std::thread::sleep(Duration::from_secs(6));
 
-        // 主窗口句柄：从 app 拿（挂起状态下 handle 仍可读）
-        let Some(window) = handle.get_webview_window("main") else {
-            return;
-        };
-        let Ok(hwnd) = window.hwnd() else {
-            return;
-        };
-        let hwnd = hwnd.0 as isize;
+        // 以当前心跳计数为基线：即使前端启动稍慢，也不会把"尚未开始发心跳"误判为挂死
+        let mut last_heartbeat_secs: u64 = desktop::heartbeat_count();
+        let mut last_heartbeat = Instant::now();
 
-        let mut strikes = 0u32;
-        const STRIKES_TO_RESTART: u32 = 3;
+        const HEARTBEAT_TIMEOUT_SECS: u64 = 12; // 心跳停 12 秒判定渲染进程挂死（拖动等短阻塞不会误判）
+        const CHECK_INTERVAL: Duration = Duration::from_secs(2);
+
         loop {
-            std::thread::sleep(Duration::from_secs(4));
+            std::thread::sleep(CHECK_INTERVAL);
 
-            // 每次探测前重取窗口（用户可能手动关了又没触发 exit）
-            let Some(window) = handle.get_webview_window("main") else {
-                return;
-            };
-            let Ok(hwnd) = window.hwnd() else {
-                return;
-            };
-            let hwnd = hwnd.0 as isize;
+            // 读当前心跳计数（渲染进程每秒自增一次）
+            let current = desktop::heartbeat_count();
 
-            // IsHungAppWindow: 系统判定窗口消息泵未在 5s 内取消息
-            let hung = unsafe { desktop::is_window_hung(hwnd) };
-            if hung {
-                strikes += 1;
-                desktop::debug_log(&format!(
-                    "watchdog: 挂起探测 {strikes}/{STRIKES_TO_RESTART}"
-                ));
-                if strikes >= STRIKES_TO_RESTART {
-                    desktop::debug_log("watchdog: 确认主线程挂起，重启进程");
-                    // 先拉起新进程（避免桌宠消失时间窗），再退出当前
+            // 计数没变化且距离上次观测已超过超时 → 判定挂死
+            if current == last_heartbeat_secs {
+                let since = last_heartbeat.elapsed().as_secs();
+                if since >= HEARTBEAT_TIMEOUT_SECS {
+                    desktop::debug_log(&format!(
+                        "watchdog: 心跳停止 {since}s（计数={current}），判定渲染进程挂死，重启"
+                    ));
+                    // 不能直接 spawn 新进程：单实例插件会让新进程发现旧进程还活着，
+                    // 通知旧进程后自杀，随后旧进程也自杀 → 新旧都退出，桌宠永久消失。
+                    // 改为 spawn 一个 detached 的中介 cmd：它先等旧进程退出，再启动新进程。
                     if let Ok(exe) = std::env::current_exe() {
-                        let _ = Command::new(exe).spawn();
+                        let exe = exe.as_os_str().to_string_lossy().to_string();
+                        let script = format!(
+                            "timeout /t 3 /nobreak >nul & start \"\" \"{exe}\""
+                        );
+                        use std::os::windows::process::CommandExt;
+                        let _ = std::process::Command::new("cmd")
+                            .args(["/c", &script])
+                            .creation_flags(0x08000000 | 0x00000008) // CREATE_NO_WINDOW | DETACHED_PROCESS
+                            .spawn();
                     }
-                    handle.exit(0);
+                    // 强杀当前挂起进程（handle.exit 走主线程，主线程可能已死锁）
+                    desktop::terminate_self();
                     return;
                 }
             } else {
-                strikes = 0;
+                // 心跳在动：刷新基线
+                last_heartbeat_secs = current;
+                last_heartbeat = Instant::now();
             }
         }
     });
@@ -103,6 +104,7 @@ fn main() {
             desktop::set_pet_preference,
             desktop::set_extras,
             desktop::open_pet_chat,
+            desktop::heartbeat,
             lan_chat::chat_snapshot,
             lan_chat::chat_send,
             desktop::open_pet_settings,
@@ -160,7 +162,7 @@ fn main() {
         desktop::debug_log(&format!("run_event: {event:?}"));
         #[cfg(windows)]
         if let tauri::RunEvent::Ready = event {
-            spawn_watchdog(app);
+            spawn_watchdog();
         }
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Reopen {

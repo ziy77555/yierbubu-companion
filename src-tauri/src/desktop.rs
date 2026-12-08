@@ -25,11 +25,42 @@ pub(crate) fn debug_log(msg: &str) {
 
 // 探测窗口是否"未响应"（消息泵停转）。is_window_hung 是系统级判定，
 // 在独立线程调用不会阻塞，即使主线程死锁也能安全使用。
+// 注意：只测浏览器进程消息泵，捕获不到渲染进程卡死，已改用心跳看门狗，此函数保留备用。
 #[cfg(windows)]
+#[allow(dead_code)]
 pub(crate) fn is_window_hung(hwnd: isize) -> bool {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::IsHungAppWindow;
     unsafe { IsHungAppWindow(HWND(hwnd as *mut _)).as_bool() }
+}
+
+// ---- 心跳看门狗：渲染进程保活探测 ----
+// 前端 JS 每秒调用一次 heartbeat() 命令，这里自增一个原子计数。
+// 看门狗线程观测计数：计数不再增长且超过超时阈值 → 判定渲染进程挂死 → 强杀重启。
+// 这与 IsHungAppWindow 不同：它测的是"渲染进程是否仍在跑 JS"，而不是窗口消息泵，
+// 因此能捕获渲染进程卡死而浏览器进程消息泵仍正常的情况。
+// 计数在所有平台无条件定义（命令无条件注册），重启逻辑仅 Windows 存在。
+static HEARTBEAT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(windows)]
+pub(crate) fn heartbeat_count() -> u64 {
+    HEARTBEAT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(windows)]
+pub(crate) fn terminate_self() {
+    use std::os::windows::process::CommandExt;
+    let _ = std::process::Command::new("taskkill")
+        .args(["/F", "/PID", &std::process::id().to_string()])
+        .creation_flags(0x08000000) // CREATE_NO_WINDOW
+        .status();
+    // 兜底：taskkill 若失败（权限等），直接自杀
+    std::process::exit(1);
+}
+
+#[tauri::command]
+pub fn heartbeat() {
+    HEARTBEAT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 #[cfg(any(windows, target_os = "macos"))]
 use tauri::{
