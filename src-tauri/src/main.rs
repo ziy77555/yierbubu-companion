@@ -39,7 +39,7 @@ fn spawn_watchdog(app: &AppHandle) {
             std::thread::sleep(Duration::from_secs(4));
 
             // 每次探测前重取窗口（用户可能手动关了又没触发 exit）
-            let Ok(window) = handle.get_webview_window("main") else {
+            let Some(window) = handle.get_webview_window("main") else {
                 return;
             };
             let Ok(hwnd) = window.hwnd() else {
