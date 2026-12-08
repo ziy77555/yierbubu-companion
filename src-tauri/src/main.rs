@@ -51,15 +51,18 @@ fn spawn_watchdog() {
                     // 不能直接 spawn 新进程：单实例插件会让新进程发现旧进程还活着，
                     // 通知旧进程后自杀，随后旧进程也自杀 → 新旧都退出，桌宠永久消失。
                     // 改为 spawn 一个 detached 的中介 cmd：它先等旧进程退出，再启动新进程。
+                    // 用 ping 做延时（timeout /nobreak 在 detached cmd 里 stdin 交互会失败，不可靠）。
+                    // 新进程用 explorer.exe 启动：GUI 会话里 explorer 是最可靠的启动器，
+                    // cmd 的 start 在 CREATE_NO_WINDOW 下可能无法正确创建 GUI 窗口。
                     if let Ok(exe) = std::env::current_exe() {
                         let exe = exe.as_os_str().to_string_lossy().to_string();
                         let script = format!(
-                            "timeout /t 3 /nobreak >nul & start \"\" \"{exe}\""
+                            "ping 127.0.0.1 -n 4 >nul & explorer.exe \"{exe}\""
                         );
                         use std::os::windows::process::CommandExt;
                         let _ = std::process::Command::new("cmd")
                             .args(["/c", &script])
-                            .creation_flags(0x08000000 | 0x00000008) // CREATE_NO_WINDOW | DETACHED_PROCESS
+                            .creation_flags(0x08000000) // CREATE_NO_WINDOW
                             .spawn();
                     }
                     // 强杀当前挂起进程（handle.exit 走主线程，主线程可能已死锁）
