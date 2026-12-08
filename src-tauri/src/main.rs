@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::Manager;
+use tauri::{AppHandle, Manager};
 
 mod desktop;
 mod lan_chat;
@@ -10,6 +10,65 @@ mod dock_menu;
 mod game_mode;
 #[cfg(any(windows, target_os = "macos"))]
 mod pet_input;
+
+// 看门狗：主线程在处理 run_event 时若陷入同步 IPC 等待（WebView2 辅助功能/输入法桥接、
+// COM 死锁），消息泵会停转，窗口 IsHungAppWindow=True、用户看到"未响应"。
+// 看门狗在独立线程周期性探测主窗口；一旦确认挂起（连续多次 SendMessageTimeout 超时），
+// 先拉起新进程（避免桌宠消失的时间窗），再强制退出当前挂起进程。
+#[cfg(windows)]
+fn spawn_watchdog(app: &AppHandle) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        use std::{process::Command, time::Duration};
+
+        // 等 setup 完全结束（窗口 show + 首批 run_event）后再开始探测
+        std::thread::sleep(Duration::from_secs(5));
+
+        // 主窗口句柄：从 app 拿（挂起状态下 handle 仍可读）
+        let Some(window) = handle.get_webview_window("main") else {
+            return;
+        };
+        let Ok(hwnd) = window.hwnd() else {
+            return;
+        };
+        let hwnd = hwnd.0 as isize;
+
+        let mut strikes = 0u32;
+        const STRIKES_TO_RESTART: u32 = 3;
+        loop {
+            std::thread::sleep(Duration::from_secs(4));
+
+            // 每次探测前重取窗口（用户可能手动关了又没触发 exit）
+            let Ok(window) = handle.get_webview_window("main") else {
+                return;
+            };
+            let Ok(hwnd) = window.hwnd() else {
+                return;
+            };
+            let hwnd = hwnd.0 as isize;
+
+            // IsHungAppWindow: 系统判定窗口消息泵未在 5s 内取消息
+            let hung = unsafe { desktop::is_window_hung(hwnd) };
+            if hung {
+                strikes += 1;
+                desktop::debug_log(&format!(
+                    "watchdog: 挂起探测 {strikes}/{STRIKES_TO_RESTART}"
+                ));
+                if strikes >= STRIKES_TO_RESTART {
+                    desktop::debug_log("watchdog: 确认主线程挂起，重启进程");
+                    // 先拉起新进程（避免桌宠消失时间窗），再退出当前
+                    if let Ok(exe) = std::env::current_exe() {
+                        let _ = Command::new(exe).spawn();
+                    }
+                    handle.exit(0);
+                    return;
+                }
+            } else {
+                strikes = 0;
+            }
+        }
+    });
+}
 
 fn main() {
     // WebView2 默认背景是白色，会盖住透明窗口。
@@ -99,6 +158,10 @@ fn main() {
     app.run(|app, event| {
         #[cfg(windows)]
         desktop::debug_log(&format!("run_event: {event:?}"));
+        #[cfg(windows)]
+        if let tauri::RunEvent::Ready = event {
+            spawn_watchdog(app);
+        }
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Reopen {
             has_visible_windows,

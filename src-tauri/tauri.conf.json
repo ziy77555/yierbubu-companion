@@ -23,7 +23,8 @@
       "decorations": false,
       "shadow": false,
       "alwaysOnTop": true,
-      "acceptFirstMouse": true
+      "acceptFirstMouse": true,
+      "additionalBrowserArgs": "--disable-features=msAccessibility,msIME,msSmartScreenProtection"
     }, {
       "label": "pet-menu",
       "url": "pet-menu.html",

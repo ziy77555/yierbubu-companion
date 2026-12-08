@@ -22,6 +22,15 @@ pub(crate) fn debug_log(msg: &str) {
         let _ = writeln!(f, "{msg}");
     }
 }
+
+// 探测窗口是否"未响应"（消息泵停转）。is_window_hung 是系统级判定，
+// 在独立线程调用不会阻塞，即使主线程死锁也能安全使用。
+#[cfg(windows)]
+pub(crate) fn is_window_hung(hwnd: isize) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::IsHungAppWindow;
+    unsafe { IsHungAppWindow(HWND(hwnd as *mut _)).as_bool() }
+}
 #[cfg(any(windows, target_os = "macos"))]
 use tauri::{
     menu::{MenuBuilder, MenuItem},
