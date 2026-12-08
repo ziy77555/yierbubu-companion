@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use tauri::Manager;
+
 mod desktop;
 mod lan_chat;
 #[cfg(target_os = "macos")]
