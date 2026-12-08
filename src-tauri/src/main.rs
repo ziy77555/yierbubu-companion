@@ -27,6 +27,9 @@ fn spawn_watchdog() {
         // 以当前心跳计数为基线：即使前端启动稍慢，也不会把"尚未开始发心跳"误判为挂死
         let mut last_heartbeat_secs: u64 = desktop::heartbeat_count();
         let mut last_heartbeat = Instant::now();
+        desktop::debug_log(&format!(
+            "watchdog: 启动探测，初始心跳计数={last_heartbeat_secs}"
+        ));
 
         const HEARTBEAT_TIMEOUT_SECS: u64 = 12; // 心跳停 12 秒判定渲染进程挂死（拖动等短阻塞不会误判）
         const CHECK_INTERVAL: Duration = Duration::from_secs(2);
@@ -36,6 +39,7 @@ fn spawn_watchdog() {
 
             // 读当前心跳计数（渲染进程每秒自增一次）
             let current = desktop::heartbeat_count();
+            desktop::debug_log(&format!("watchdog: 心跳计数={current}"));
 
             // 计数没变化且距离上次观测已超过超时 → 判定挂死
             if current == last_heartbeat_secs {
