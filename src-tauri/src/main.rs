@@ -50,20 +50,32 @@ fn spawn_watchdog() {
                     ));
                     // 不能直接 spawn 新进程：单实例插件会让新进程发现旧进程还活着，
                     // 通知旧进程后自杀，随后旧进程也自杀 → 新旧都退出，桌宠永久消失。
-                    // 改为 spawn 一个 detached 的中介 cmd：它先等旧进程退出，再启动新进程。
-                    // 用 ping 做延时（timeout /nobreak 在 detached cmd 里 stdin 交互会失败，不可靠）。
-                    // 新进程用 explorer.exe 启动：GUI 会话里 explorer 是最可靠的启动器，
-                    // cmd 的 start 在 CREATE_NO_WINDOW 下可能无法正确创建 GUI 窗口。
+                    // 方案：写一个独立的 .cmd 脚本到临时目录（不依赖父进程存活），它 ping
+                    // 延时 3 秒后用 explorer 启动新进程；本进程立即强杀，3 秒后单实例锁释放，
+                    // explorer 把新进程拉起。脚本文件比内联 cmd 可靠——不受 job object
+                    // kill-on-close 影响，主进程死亡也不会终止脚本。
                     if let Ok(exe) = std::env::current_exe() {
                         let exe = exe.as_os_str().to_string_lossy().to_string();
+                        let tmp = std::env::temp_dir();
+                        let script_path = tmp.join("yierbubu-watchdog-restart.cmd");
                         let script = format!(
-                            "ping 127.0.0.1 -n 4 >nul & explorer.exe \"{exe}\""
+                            "@echo off\r\nping 127.0.0.1 -n 4 >nul\r\nexplorer.exe \"{exe}\"\r\n"
                         );
+                        let write_ok = std::fs::write(&script_path, script).is_ok();
+                        desktop::debug_log(&format!(
+                            "watchdog: 中介脚本 write_ok={write_ok} path={}",
+                            script_path.display()
+                        ));
                         use std::os::windows::process::CommandExt;
-                        let _ = std::process::Command::new("cmd")
-                            .args(["/c", &script])
+                        let spawned = std::process::Command::new("cmd")
+                            .arg("/c")
+                            .arg(&script_path)
                             .creation_flags(0x08000000) // CREATE_NO_WINDOW
                             .spawn();
+                        desktop::debug_log(&format!(
+                            "watchdog: 中介 spawn 结果={}",
+                            match &spawned { Ok(p) => format!("pid={}", p.id()), Err(e) => format!("err={e}") }
+                        ));
                     }
                     // 强杀当前挂起进程（handle.exit 走主线程，主线程可能已死锁）
                     desktop::terminate_self();
