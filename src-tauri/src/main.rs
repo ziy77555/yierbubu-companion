@@ -1,7 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::Manager;
-
 mod desktop;
 mod lan_chat;
 #[cfg(target_os = "macos")]
@@ -102,7 +100,14 @@ fn main() {
     let builder = builder.device_event_filter(tauri::DeviceEventFilter::Always);
 
     let app = builder
-        .setup(desktop::setup)
+        .setup(|app| {
+            // 看门狗必须在 setup 最初就 spawn：实测 WebView2 初始化会卡死，导致 setup 永不返回、
+            // RunEvent::Ready 永不触发——若在 Ready 时才 spawn 看门狗，卡死时看门狗根本不启动。
+            // 看门狗在独立线程跑，不阻塞 setup；它每 2 秒读心跳计数，停 12 秒即判定挂死并重启。
+            #[cfg(windows)]
+            spawn_watchdog();
+            desktop::setup(app)
+        })
         .invoke_handler(tauri::generate_handler![
             desktop::get_pet_settings,
             desktop::set_pet_preference,
@@ -164,10 +169,7 @@ fn main() {
     app.run(|app, event| {
         #[cfg(windows)]
         desktop::debug_log(&format!("run_event: {event:?}"));
-        #[cfg(windows)]
-        if let tauri::RunEvent::Ready = event {
-            spawn_watchdog();
-        }
+        // 看门狗已在 setup 开头 spawn（不依赖 Ready，setup 卡死也能跑）。此处不再重复。
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Reopen {
             has_visible_windows,
