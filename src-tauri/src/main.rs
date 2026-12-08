@@ -90,6 +90,13 @@ fn main() {
         std::process::exit(1);
     }
 
+    // 看门狗必须在这里（WebView2 任何初始化之前）spawn：实测 main window 的 WebView2 初始化
+    // 在 Builder::build 阶段就会卡死，导致 setup 闭包、RunEvent::Ready 永不执行——
+    // 若在 setup 或 Ready 时才 spawn 看门狗，卡死时看门狗根本不启动。
+    // 看门狗在独立线程跑，不阻塞主流程；它每 2 秒读心跳计数，停 12 秒即判定挂死并重启。
+    #[cfg(windows)]
+    spawn_watchdog();
+
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             desktop::focus_existing(app);
@@ -102,14 +109,7 @@ fn main() {
     let builder = builder.device_event_filter(tauri::DeviceEventFilter::Always);
 
     let app = builder
-        .setup(|app| {
-            // 看门狗必须在 setup 最初就 spawn：实测 WebView2 初始化会卡死，导致 setup 永不返回、
-            // RunEvent::Ready 永不触发——若在 Ready 时才 spawn 看门狗，卡死时看门狗根本不启动。
-            // 看门狗在独立线程跑，不阻塞 setup；它每 2 秒读心跳计数，停 12 秒即判定挂死并重启。
-            #[cfg(windows)]
-            spawn_watchdog();
-            desktop::setup(app)
-        })
+        .setup(desktop::setup)
         .invoke_handler(tauri::generate_handler![
             desktop::get_pet_settings,
             desktop::set_pet_preference,
